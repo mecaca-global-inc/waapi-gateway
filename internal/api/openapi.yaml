@@ -239,6 +239,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SendResult" }
+        "400":
+          description: Invalid request — missing fields, bad chat_id, or the recipient is not on WhatsApp
 
   /api/sendImage:
     post:

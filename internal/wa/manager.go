@@ -243,13 +243,24 @@ func (m *Manager) notifyQR(name, code string) {
 	}
 }
 
+func (m *Manager) notifyPairCode(name string, payload map[string]any) {
+	m.broadcast(EventNotice{Session: name, Kind: "pair_code", Payload: payload})
+	if m.dispatcher != nil {
+		m.dispatcher.Emit(webhook.Envelope{
+			Event:   webhook.EventStateQR,
+			Session: name,
+			Payload: payload,
+		})
+	}
+}
+
 func (m *Manager) dispatchEvent(name string, evt any) {
 	if m.dispatcher == nil {
 		return
 	}
 	switch e := evt.(type) {
 	case *events.Message:
-		if exp := ExtractExpiration(e.Message); exp > 0 {
+		if exp := ExtractExpiration(unwrapMessage(e)); exp > 0 {
 			m.recordExpiration(name, e.Info.Chat, exp)
 		}
 		m.dispatcher.Emit(webhook.Envelope{

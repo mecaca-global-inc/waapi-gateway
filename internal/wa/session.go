@@ -30,11 +30,12 @@ type Session struct {
 	device  *store.Device
 	manager *Manager
 
-	mu       sync.RWMutex
-	status   Status
-	lastErr  error
-	lastQR   string
-	qrCancel context.CancelFunc
+	mu        sync.RWMutex
+	status    Status
+	lastErr   error
+	lastQR    string
+	pairPhone string
+	qrCancel  context.CancelFunc
 }
 
 func newSession(name string, device *store.Device, mgr *Manager) *Session {
@@ -157,6 +158,9 @@ func (s *Session) PairPhone(ctx context.Context, phone string) (string, error) {
 			return "", err
 		}
 	}
+	s.mu.Lock()
+	s.pairPhone = phone
+	s.mu.Unlock()
 	return s.Client.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "WAAPI Gateway")
 }
 
@@ -171,13 +175,73 @@ func (s *Session) handleEvent(evt any) {
 	case *events.LoggedOut:
 		s.setStatus(StatusStopped, nil)
 	case *events.Disconnected:
-		if s.Status() != StatusStopped {
+		// Permanent-disconnect events (ban / outdated / stream replaced) set
+		// FAILED first; don't clobber that with a reconnect STARTING.
+		if st := s.Status(); st != StatusStopped && st != StatusFailed {
 			s.setStatus(StatusStarting, nil)
 		}
+	case *events.PairCodeRefresh:
+		s.handlePairCodeRefresh(e)
+	case *events.ClientOutdated:
+		log.Error().Str("session", s.Name).Msg("whatsapp client outdated; upgrade whatsmeow")
+		s.setStatus(StatusFailed, errors.New("whatsapp client outdated"))
+	case *events.TemporaryBan:
+		log.Error().
+			Str("session", s.Name).
+			Int("ban_code", int(e.Code)).
+			Dur("expire", e.Expire).
+			Msg(e.String())
+		s.setStatus(StatusFailed, errors.New(e.String()))
+	case *events.StreamReplaced:
+		log.Error().Str("session", s.Name).Msg("whatsapp stream replaced by another connection with the same keys")
+		s.setStatus(StatusFailed, errors.New("whatsapp stream replaced"))
 	}
 	if s.manager != nil {
 		s.manager.dispatchEvent(s.Name, evt)
 	}
+}
+
+func (s *Session) handlePairCodeRefresh(e *events.PairCodeRefresh) {
+	log.Info().
+		Str("session", s.Name).
+		Bool("force_manual_refresh", e.ForceManualRefresh).
+		Msg("pairing code refresh requested")
+	if e.ForceManualRefresh {
+		log.Warn().Str("session", s.Name).Msg("phone requires a manual pairing-code refresh")
+		s.broadcastPairCode(map[string]any{"force_manual_refresh": true})
+		return
+	}
+	s.mu.RLock()
+	phone := s.pairPhone
+	s.mu.RUnlock()
+	if phone == "" {
+		log.Warn().Str("session", s.Name).Msg("pairing code refresh requested but no phone number on file")
+		s.broadcastPairCode(map[string]any{"force_manual_refresh": false, "phone_missing": true})
+		return
+	}
+	go s.refreshPairCode(phone)
+}
+
+func (s *Session) refreshPairCode(phone string) {
+	if s.Client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	code, err := s.Client.PairPhone(ctx, phone, false, whatsmeow.PairClientChrome, "WAAPI Gateway")
+	if err != nil {
+		log.Error().Err(err).Str("session", s.Name).Msg("failed to refresh pairing code")
+		return
+	}
+	log.Info().Str("session", s.Name).Msg("pairing code refreshed")
+	s.broadcastPairCode(map[string]any{"code": code, "force_manual_refresh": false})
+}
+
+func (s *Session) broadcastPairCode(payload map[string]any) {
+	if s.manager == nil {
+		return
+	}
+	s.manager.notifyPairCode(s.Name, payload)
 }
 
 // Helper to wait until the client is logged in or context cancelled.

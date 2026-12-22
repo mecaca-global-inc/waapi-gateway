@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,6 +13,19 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
+
+// mapSendError turns a whatsmeow SendMessage error into an HTTP error.
+// Recipient-not-on-WhatsApp is a client/request problem (4xx); everything else
+// stays a 500 so existing callers keep seeing server errors for transport issues.
+func mapSendError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, whatsmeow.ErrRecipientNotOnWhatsApp) {
+		return fiber.NewError(fiber.StatusBadRequest, "recipient is not on WhatsApp")
+	}
+	return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+}
 
 type sendBase struct {
 	Session string `json:"session"`
@@ -67,7 +81,7 @@ func (s *Server) sendText(c *fiber.Ctx) error {
 	}
 	resp, err := sess.Client.SendMessage(c.Context(), jid, msg)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		return mapSendError(err)
 	}
 	return c.JSON(fiber.Map{"id": resp.ID, "timestamp": resp.Timestamp.Unix()})
 }
@@ -163,7 +177,7 @@ func (s *Server) sendMedia(c *fiber.Ctx, mediaType whatsmeow.MediaType, build fu
 	msg := build(req, up, data, exp)
 	resp, serr := sess.Client.SendMessage(c.Context(), jid, msg)
 	if serr != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, serr.Error())
+		return mapSendError(serr)
 	}
 	return c.JSON(fiber.Map{"id": resp.ID, "timestamp": resp.Timestamp.Unix()})
 }
@@ -284,7 +298,7 @@ func (s *Server) sendLocation(c *fiber.Ctx) error {
 	}}
 	resp, serr := sess.Client.SendMessage(c.Context(), jid, msg)
 	if serr != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, serr.Error())
+		return mapSendError(serr)
 	}
 	return c.JSON(fiber.Map{"id": resp.ID, "timestamp": resp.Timestamp.Unix()})
 }
@@ -319,7 +333,7 @@ func (s *Server) sendContact(c *fiber.Ctx) error {
 	}}
 	resp, serr := sess.Client.SendMessage(c.Context(), jid, msg)
 	if serr != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, serr.Error())
+		return mapSendError(serr)
 	}
 	return c.JSON(fiber.Map{"id": resp.ID, "timestamp": resp.Timestamp.Unix()})
 }
