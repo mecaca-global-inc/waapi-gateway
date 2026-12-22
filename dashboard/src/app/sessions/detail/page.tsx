@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState, Suspense } from "react";
+import { FormEvent, useEffect, useRef, useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import useSWR from "swr";
 import Shell from "@/components/Shell";
@@ -101,13 +101,27 @@ function PairCodeForm({
   const [phone, setPhone] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const pollAtRequest = useRef<{ code?: string; error?: string }>({});
   const displayed = pending ?? pairCode;
   const errorMsg = err ?? (pending ? undefined : pairError);
+
+  useEffect(() => {
+    if (!pending) return;
+    const snap = pollAtRequest.current;
+    if (pairCode && pairCode !== snap.code) {
+      setPending(null);
+      return;
+    }
+    if (pairError && pairError !== snap.error) {
+      setPending(null);
+    }
+  }, [pending, pairCode, pairError]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
     setPending(null);
+    pollAtRequest.current = { code: pairCode, error: pairError };
     try {
       const r = await api<{ code: string }>(`/api/${session}/auth/request-code`, {
         method: "POST",
@@ -123,7 +137,7 @@ function PairCodeForm({
       await onRefresh();
       setPending(null);
     } catch {
-      // Keep the issued code visible if the follow-up QR poll fails.
+      // Keep the issued code until the poller reports a newer pair_code or pair_error.
     }
   }
 
