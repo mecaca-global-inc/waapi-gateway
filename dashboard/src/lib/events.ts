@@ -15,6 +15,7 @@ export const WEBHOOK_EVENTS: WebhookEvent[] = [
   { id: "session.status", label: "Session status change", description: "STARTING / SCAN_QR / WORKING / FAILED / STOPPED.", group: "Session" },
   { id: "state.qr", label: "QR code refreshed", description: "A new QR string is available.", group: "Session" },
   { id: "state.pair", label: "Pair success", description: "Device successfully paired.", group: "Session" },
+  { id: "state.paircode", label: "Pairing code refresh", description: "A pairing code was refreshed, expired, or failed to refresh.", group: "Session" },
   { id: "state.loggedout", label: "Logged out", description: "WhatsApp logged the device out.", group: "Session" },
 
   { id: "group.joined", label: "Group joined", description: "Account joined a new group.", group: "Groups" },
