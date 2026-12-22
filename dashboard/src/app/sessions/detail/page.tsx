@@ -9,7 +9,7 @@ import { QRCodeCanvas } from "qrcode.react";
 import { api, fetcher } from "@/lib/api";
 import type { Session } from "@/lib/types";
 
-type QRResp = { status: string; code: string };
+type QRResp = { status: string; code: string; pair_code?: string; pair_error?: string };
 
 export default function Page() {
   return (
@@ -62,7 +62,7 @@ function SessionDetail() {
           ) : (
             <p className="text-sm text-zinc-500">No QR yet. Start the session first.</p>
           )}
-          <PairCodeForm session={name} />
+          <PairCodeForm session={name} pairCode={qr?.pair_code} pairError={qr?.pair_error} />
         </Card>
 
         <Card title="Send message">
@@ -82,10 +82,19 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-function PairCodeForm({ session }: { session: string }) {
+function PairCodeForm({
+  session,
+  pairCode,
+  pairError,
+}: {
+  session: string;
+  pairCode?: string;
+  pairError?: string;
+}) {
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const displayed = pairCode || code;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -116,8 +125,10 @@ function PairCodeForm({ session }: { session: string }) {
           Get code
         </button>
       </div>
-      {code && <div className="mt-2 text-lg font-mono">{code}</div>}
-      {err && <div className="mt-2 text-sm text-red-600">{err}</div>}
+      {displayed && <div className="mt-2 text-lg font-mono">{displayed}</div>}
+      {(pairError || err) && (
+        <div className="mt-2 text-sm text-red-600">{pairError || err}</div>
+      )}
     </form>
   );
 }

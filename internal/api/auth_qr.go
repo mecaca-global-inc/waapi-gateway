@@ -12,11 +12,17 @@ func (s *Server) getQR(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
 	}
-	code := sess.LastQR()
-	if code == "" {
-		return c.JSON(fiber.Map{"status": string(sess.Status()), "code": ""})
+	out := fiber.Map{
+		"status": string(sess.Status()),
+		"code":   sess.LastQR(),
 	}
-	return c.JSON(fiber.Map{"status": string(sess.Status()), "code": code})
+	if pc := sess.LastPairCode(); pc != "" {
+		out["pair_code"] = pc
+	}
+	if pe := sess.LastPairError(); pe != "" {
+		out["pair_error"] = pe
+	}
+	return c.JSON(out)
 }
 
 func (s *Server) getQRPNG(c *fiber.Ctx) error {

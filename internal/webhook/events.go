@@ -7,6 +7,7 @@ const (
 	EventMessageReact   = "message.reaction"
 	EventStateQR        = "state.qr"
 	EventStatePair      = "state.pair"
+	EventStatePairCode  = "state.paircode"
 	EventStateLoggedOut = "state.loggedout"
 )
 

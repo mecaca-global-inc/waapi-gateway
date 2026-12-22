@@ -173,7 +173,13 @@ paths:
                 type: object
                 properties:
                   status: { type: string }
-                  code:   { type: string, description: "Empty if no QR pending" }
+                  code:   { type: string, description: "Latest QR string. Empty if no QR pending." }
+                  pair_code:
+                    type: string
+                    description: "Latest 8-digit pairing code from request-code or an automatic refresh. Omitted when none has been issued."
+                  pair_error:
+                    type: string
+                    description: "Set when a pairing-code refresh failed or the phone asked for a manual refresh. Omitted otherwise."
 
   /api/{session}/auth/qr.png:
     parameters:

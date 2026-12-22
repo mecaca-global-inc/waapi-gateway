@@ -247,7 +247,7 @@ func (m *Manager) notifyPairCode(name string, payload map[string]any) {
 	m.broadcast(EventNotice{Session: name, Kind: "pair_code", Payload: payload})
 	if m.dispatcher != nil {
 		m.dispatcher.Emit(webhook.Envelope{
-			Event:   webhook.EventStateQR,
+			Event:   webhook.EventStatePairCode,
 			Session: name,
 			Payload: payload,
 		})
