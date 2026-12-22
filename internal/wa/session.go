@@ -38,6 +38,7 @@ type Session struct {
 	lastPairCode string
 	lastPairErr  string
 	pairGen      uint64
+	pairBusy     bool
 	qrCancel     context.CancelFunc
 }
 
@@ -94,6 +95,8 @@ func (s *Session) beginPairAttempt(phone string) uint64 {
 	s.pairPhone = phone
 	s.pairGen++
 	s.lastPairErr = ""
+	s.lastPairCode = ""
+	s.pairBusy = true
 	return s.pairGen
 }
 
@@ -103,6 +106,7 @@ func (s *Session) applyPairResult(gen uint64, code, errMsg string) bool {
 	if gen != s.pairGen {
 		return false
 	}
+	s.pairBusy = false
 	if code != "" {
 		s.lastPairCode = code
 	}
@@ -113,6 +117,7 @@ func (s *Session) applyPairResult(gen uint64, code, errMsg string) bool {
 func (s *Session) notePairError(errMsg string) {
 	s.mu.Lock()
 	s.pairGen++
+	s.pairBusy = false
 	s.lastPairErr = errMsg
 	s.mu.Unlock()
 }
@@ -122,6 +127,7 @@ func (s *Session) clearPairState() {
 	s.lastPairCode = ""
 	s.lastPairErr = ""
 	s.pairPhone = ""
+	s.pairBusy = false
 	s.pairGen++
 	s.mu.Unlock()
 }
@@ -298,7 +304,16 @@ func (s *Session) handlePairCodeRefresh(e *events.PairCodeRefresh) {
 	s.mu.RLock()
 	phone := s.pairPhone
 	gen := s.pairGen
+	busy := s.pairBusy
+	issued := s.lastPairCode
 	s.mu.RUnlock()
+	if busy || issued == "" {
+		log.Debug().
+			Str("session", s.Name).
+			Bool("busy", busy).
+			Msg("ignoring pairing-code refresh for an in-flight or incomplete attempt")
+		return
+	}
 	if phone == "" {
 		log.Warn().Str("session", s.Name).Msg("pairing code refresh requested but no phone number on file")
 		s.notePairError("pairing code refresh requested but no phone number on file")

@@ -114,11 +114,16 @@ function PairCodeForm({
         json: { phone },
       });
       setPending(r.code);
-      await onRefresh();
-      setPending(null);
     } catch (e: unknown) {
       setPending(null);
       setErr(e instanceof Error ? e.message : "failed");
+      return;
+    }
+    try {
+      await onRefresh();
+      setPending(null);
+    } catch {
+      // Keep the issued code visible if the follow-up QR poll fails.
     }
   }
 

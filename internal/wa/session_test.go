@@ -57,8 +57,8 @@ func TestHandleEventPairCodeRefreshWithoutPhoneDoesNotPanic(t *testing.T) {
 	if s.Status() != StatusScanQR {
 		t.Fatalf("status = %s, want SCAN_QR", s.Status())
 	}
-	if s.LastPairError() == "" {
-		t.Fatal("want pair error when refresh arrives with no phone on file")
+	if s.LastPairError() != "" {
+		t.Fatalf("incomplete attempt should ignore refresh, got %q", s.LastPairError())
 	}
 }
 
@@ -116,5 +116,23 @@ func TestStalePairGenDoesNotApply(t *testing.T) {
 	}
 	if s.LastPairCode() != "" {
 		t.Fatalf("stale refresh restored code %q", s.LastPairCode())
+	}
+}
+
+func TestPairCodeRefreshIgnoredWhileBusy(t *testing.T) {
+	s := &Session{Name: "s1", status: StatusScanQR}
+	s.beginPairAttempt("15551234567")
+	s.handleEvent(&events.PairCodeRefresh{})
+	if s.LastPairError() != "" {
+		t.Fatalf("in-flight PairPhone should not record refresh error, got %q", s.LastPairError())
+	}
+}
+
+func TestBeginPairAttemptClearsPreviousCode(t *testing.T) {
+	s := &Session{Name: "s1"}
+	s.setPairState("OLD-CODE", "")
+	s.beginPairAttempt("15551234567")
+	if s.LastPairCode() != "" {
+		t.Fatalf("new attempt kept old code %q", s.LastPairCode())
 	}
 }
