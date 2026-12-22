@@ -101,7 +101,9 @@ function PairCodeForm({
   const [phone, setPhone] = useState("");
   const [issued, setIssued] = useState<string | null>(null);
   const [trusted, setTrusted] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const genRef = useRef(0);
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const displayed = trusted ? pairCode : (issued ?? pairCode);
@@ -109,17 +111,17 @@ function PairCodeForm({
 
   useEffect(() => {
     if (trusted || !issued) return;
+    const gen = genRef.current;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       try {
         await onRefreshRef.current();
-        if (!cancelled) {
-          setTrusted(true);
-          setIssued(null);
-        }
+        if (cancelled || gen !== genRef.current) return;
+        setTrusted(true);
+        setIssued(null);
       } catch {
-        if (!cancelled) timer = setTimeout(tick, 2500);
+        if (!cancelled && gen === genRef.current) timer = setTimeout(tick, 2500);
       }
     };
     timer = setTimeout(tick, 2500);
@@ -131,28 +133,35 @@ function PairCodeForm({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
+    const gen = ++genRef.current;
     setErr(null);
     setIssued(null);
     setTrusted(true);
+    setBusy(true);
     try {
       const r = await api<{ code: string }>(`/api/${session}/auth/request-code`, {
         method: "POST",
         json: { phone },
       });
+      if (gen !== genRef.current) return;
       setIssued(r.code);
       setTrusted(false);
+      try {
+        await onRefresh();
+        if (gen !== genRef.current) return;
+        setTrusted(true);
+        setIssued(null);
+      } catch {
+        // Keep the issued code until a post-request poll succeeds.
+      }
     } catch (e: unknown) {
+      if (gen !== genRef.current) return;
       setIssued(null);
       setTrusted(true);
       setErr(e instanceof Error ? e.message : "failed");
-      return;
-    }
-    try {
-      await onRefresh();
-      setTrusted(true);
-      setIssued(null);
-    } catch {
-      // Keep the issued code until a post-request poll succeeds.
+    } finally {
+      if (gen === genRef.current) setBusy(false);
     }
   }
 
@@ -166,7 +175,10 @@ function PairCodeForm({
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
-        <button className="bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 py-2 rounded">
+        <button
+          disabled={busy}
+          className="bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 py-2 rounded disabled:opacity-50"
+        >
           Get code
         </button>
       </div>
