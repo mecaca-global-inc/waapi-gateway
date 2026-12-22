@@ -37,6 +37,7 @@ type Session struct {
 	pairPhone    string
 	lastPairCode string
 	lastPairErr  string
+	pairGen      uint64
 	qrCancel     context.CancelFunc
 }
 
@@ -87,11 +88,41 @@ func (s *Session) setPairState(code, errMsg string) {
 	s.mu.Unlock()
 }
 
+func (s *Session) beginPairAttempt(phone string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pairPhone = phone
+	s.pairGen++
+	s.lastPairErr = ""
+	return s.pairGen
+}
+
+func (s *Session) applyPairResult(gen uint64, code, errMsg string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.pairGen {
+		return false
+	}
+	if code != "" {
+		s.lastPairCode = code
+	}
+	s.lastPairErr = errMsg
+	return true
+}
+
+func (s *Session) notePairError(errMsg string) {
+	s.mu.Lock()
+	s.pairGen++
+	s.lastPairErr = errMsg
+	s.mu.Unlock()
+}
+
 func (s *Session) clearPairState() {
 	s.mu.Lock()
 	s.lastPairCode = ""
 	s.lastPairErr = ""
 	s.pairPhone = ""
+	s.pairGen++
 	s.mu.Unlock()
 }
 
@@ -118,6 +149,7 @@ func (s *Session) Start(ctx context.Context) error {
 	if s.Client.IsConnected() {
 		return nil
 	}
+	s.clearPairState()
 	s.setStatus(StatusStarting, nil)
 	if s.Client.Store.ID == nil {
 		qrCtx, cancel := context.WithCancel(context.Background())
@@ -154,9 +186,11 @@ func (s *Session) consumeQR(ch <-chan whatsmeow.QRChannelItem) {
 		case "success":
 			s.setQR("")
 		case "timeout", "err-client-outdated", "err-scanned-without-multidevice":
+			s.clearPairState()
 			s.setStatus(StatusFailed, errors.New(ev.Event))
 			return
 		case whatsmeow.QRChannelEventError:
+			s.clearPairState()
 			s.setStatus(StatusFailed, ev.Error)
 			return
 		}
@@ -170,7 +204,10 @@ func (s *Session) Stop() {
 		s.qrCancel = nil
 	}
 	s.mu.Unlock()
-	s.Client.Disconnect()
+	s.clearPairState()
+	if s.Client != nil {
+		s.Client.Disconnect()
+	}
 	s.setStatus(StatusStopped, nil)
 }
 
@@ -190,15 +227,13 @@ func (s *Session) PairPhone(ctx context.Context, phone string) (string, error) {
 			return "", err
 		}
 	}
-	s.mu.Lock()
-	s.pairPhone = phone
-	s.mu.Unlock()
+	gen := s.beginPairAttempt(phone)
 	code, err := s.Client.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "WAAPI Gateway")
 	if err != nil {
-		s.setPairState("", err.Error())
+		s.applyPairResult(gen, "", err.Error())
 		return "", err
 	}
-	s.setPairState(code, "")
+	s.applyPairResult(gen, code, "")
 	return code, nil
 }
 
@@ -213,6 +248,8 @@ func (s *Session) handleEvent(evt any) {
 		s.setStatus(StatusWorking, nil)
 		s.clearPairState()
 	case *events.LoggedOut:
+		s.clearPairState()
+		s.setQR("")
 		s.setStatus(StatusStopped, nil)
 	case *events.Disconnected:
 		// Permanent-disconnect events (ban / outdated / stream replaced) set
@@ -224,6 +261,7 @@ func (s *Session) handleEvent(evt any) {
 		s.handlePairCodeRefresh(e)
 	case *events.ClientOutdated:
 		log.Error().Str("session", s.Name).Msg("whatsapp client outdated; upgrade whatsmeow")
+		s.clearPairState()
 		s.setStatus(StatusFailed, errors.New("whatsapp client outdated"))
 	case *events.TemporaryBan:
 		log.Error().
@@ -231,9 +269,11 @@ func (s *Session) handleEvent(evt any) {
 			Int("ban_code", int(e.Code)).
 			Dur("expire", e.Expire).
 			Msg(e.String())
+		s.clearPairState()
 		s.setStatus(StatusFailed, errors.New(e.String()))
 	case *events.StreamReplaced:
 		log.Error().Str("session", s.Name).Msg("whatsapp stream replaced by another connection with the same keys")
+		s.clearPairState()
 		s.setStatus(StatusFailed, errors.New("whatsapp stream replaced"))
 	}
 	if s.manager != nil {
@@ -248,7 +288,7 @@ func (s *Session) handlePairCodeRefresh(e *events.PairCodeRefresh) {
 		Msg("pairing code refresh requested")
 	if e.ForceManualRefresh {
 		log.Warn().Str("session", s.Name).Msg("phone requires a manual pairing-code refresh")
-		s.setPairState("", "pairing code expired; request a new code")
+		s.notePairError("pairing code expired; request a new code")
 		s.broadcastPairCode(map[string]any{
 			"force_manual_refresh": true,
 			"error":                "pairing code expired; request a new code",
@@ -257,10 +297,11 @@ func (s *Session) handlePairCodeRefresh(e *events.PairCodeRefresh) {
 	}
 	s.mu.RLock()
 	phone := s.pairPhone
+	gen := s.pairGen
 	s.mu.RUnlock()
 	if phone == "" {
 		log.Warn().Str("session", s.Name).Msg("pairing code refresh requested but no phone number on file")
-		s.setPairState("", "pairing code refresh requested but no phone number on file")
+		s.notePairError("pairing code refresh requested but no phone number on file")
 		s.broadcastPairCode(map[string]any{
 			"force_manual_refresh": false,
 			"phone_missing":        true,
@@ -268,16 +309,17 @@ func (s *Session) handlePairCodeRefresh(e *events.PairCodeRefresh) {
 		})
 		return
 	}
-	go s.refreshPairCode(phone)
+	go s.refreshPairCode(phone, gen)
 }
 
-func (s *Session) refreshPairCode(phone string) {
+func (s *Session) refreshPairCode(phone string, gen uint64) {
 	if s.Client == nil {
-		s.setPairState("", "pairing code refresh skipped: client not initialized")
-		s.broadcastPairCode(map[string]any{
-			"force_manual_refresh": false,
-			"error":                "pairing code refresh skipped: client not initialized",
-		})
+		if s.applyPairResult(gen, "", "pairing code refresh skipped: client not initialized") {
+			s.broadcastPairCode(map[string]any{
+				"force_manual_refresh": false,
+				"error":                "pairing code refresh skipped: client not initialized",
+			})
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -285,15 +327,18 @@ func (s *Session) refreshPairCode(phone string) {
 	code, err := s.Client.PairPhone(ctx, phone, false, whatsmeow.PairClientChrome, "WAAPI Gateway")
 	if err != nil {
 		log.Error().Err(err).Str("session", s.Name).Msg("failed to refresh pairing code")
-		s.setPairState("", err.Error())
-		s.broadcastPairCode(map[string]any{
-			"force_manual_refresh": false,
-			"error":                err.Error(),
-		})
+		if s.applyPairResult(gen, "", err.Error()) {
+			s.broadcastPairCode(map[string]any{
+				"force_manual_refresh": false,
+				"error":                err.Error(),
+			})
+		}
+		return
+	}
+	if !s.applyPairResult(gen, code, "") {
 		return
 	}
 	log.Info().Str("session", s.Name).Msg("pairing code refreshed")
-	s.setPairState(code, "")
 	s.broadcastPairCode(map[string]any{"code": code, "force_manual_refresh": false})
 }
 

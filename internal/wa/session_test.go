@@ -9,9 +9,13 @@ import (
 
 func TestHandleEventClientOutdatedSetsFailed(t *testing.T) {
 	s := &Session{Name: "s1", status: StatusWorking}
+	s.setPairState("ABCD-1234", "")
 	s.handleEvent(&events.ClientOutdated{})
 	if s.Status() != StatusFailed {
 		t.Fatalf("status = %s, want FAILED", s.Status())
+	}
+	if s.LastPairCode() != "" {
+		t.Fatalf("pair code survived FAILED, got %q", s.LastPairCode())
 	}
 }
 
@@ -82,5 +86,35 @@ func TestHandleEventPairCodeRefreshManualSetsError(t *testing.T) {
 	}
 	if s.LastPairError() == "" {
 		t.Fatal("want LastPairError after ForceManualRefresh")
+	}
+}
+
+func TestLoggedOutAndStopClearPairState(t *testing.T) {
+	s := &Session{Name: "s1", status: StatusScanQR}
+	s.setPairState("ABCD-1234", "stale")
+	s.handleEvent(&events.LoggedOut{})
+	if s.LastPairCode() != "" || s.LastPairError() != "" {
+		t.Fatalf("pair state survived LoggedOut: code=%q err=%q", s.LastPairCode(), s.LastPairError())
+	}
+
+	s.setPairState("WXYZ-0000", "again")
+	s.Stop()
+	if s.LastPairCode() != "" || s.LastPairError() != "" {
+		t.Fatalf("pair state survived Stop: code=%q err=%q", s.LastPairCode(), s.LastPairError())
+	}
+	if s.Status() != StatusStopped {
+		t.Fatalf("status = %s, want STOPPED", s.Status())
+	}
+}
+
+func TestStalePairGenDoesNotApply(t *testing.T) {
+	s := &Session{Name: "s1"}
+	gen := s.beginPairAttempt("15551234567")
+	s.clearPairState()
+	if s.applyPairResult(gen, "ABCD-1234", "") {
+		t.Fatal("stale generation applied after clearPairState")
+	}
+	if s.LastPairCode() != "" {
+		t.Fatalf("stale refresh restored code %q", s.LastPairCode())
 	}
 }

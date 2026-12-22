@@ -33,7 +33,7 @@ function SessionDetail() {
     fetcher,
     { refreshInterval: 2000 },
   );
-  const { data: qr } = useSWR<QRResp>(
+  const { data: qr, mutate: mutateQR } = useSWR<QRResp>(
     name ? `/api/${name}/auth/qr` : null,
     fetcher,
     { refreshInterval: 2500 },
@@ -62,7 +62,12 @@ function SessionDetail() {
           ) : (
             <p className="text-sm text-zinc-500">No QR yet. Start the session first.</p>
           )}
-          <PairCodeForm session={name} pairCode={qr?.pair_code} pairError={qr?.pair_error} />
+          <PairCodeForm
+            session={name}
+            pairCode={qr?.pair_code}
+            pairError={qr?.pair_error}
+            onRefresh={() => mutateQR()}
+          />
         </Card>
 
         <Card title="Send message">
@@ -86,27 +91,33 @@ function PairCodeForm({
   session,
   pairCode,
   pairError,
+  onRefresh,
 }: {
   session: string;
   pairCode?: string;
   pairError?: string;
+  onRefresh: () => Promise<unknown> | void;
 }) {
   const [phone, setPhone] = useState("");
-  const [code, setCode] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const displayed = pairCode || code;
+  const displayed = pending ?? pairCode;
+  const errorMsg = err ?? (pending ? undefined : pairError);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
-    setCode(null);
+    setPending(null);
     try {
       const r = await api<{ code: string }>(`/api/${session}/auth/request-code`, {
         method: "POST",
         json: { phone },
       });
-      setCode(r.code);
+      setPending(r.code);
+      await onRefresh();
+      setPending(null);
     } catch (e: unknown) {
+      setPending(null);
       setErr(e instanceof Error ? e.message : "failed");
     }
   }
@@ -126,9 +137,7 @@ function PairCodeForm({
         </button>
       </div>
       {displayed && <div className="mt-2 text-lg font-mono">{displayed}</div>}
-      {(pairError || err) && (
-        <div className="mt-2 text-sm text-red-600">{pairError || err}</div>
-      )}
+      {errorMsg && <div className="mt-2 text-sm text-red-600">{errorMsg}</div>}
     </form>
   );
 }
