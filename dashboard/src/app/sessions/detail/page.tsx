@@ -66,7 +66,7 @@ function SessionDetail() {
             session={name}
             pairCode={qr?.pair_code}
             pairError={qr?.pair_error}
-            onRefresh={() => mutateQR()}
+            onRefresh={() => mutateQR(fetcher<QRResp>(`/api/${name}/auth/qr`))}
           />
         </Card>
 
@@ -96,48 +96,63 @@ function PairCodeForm({
   session: string;
   pairCode?: string;
   pairError?: string;
-  onRefresh: () => Promise<unknown> | void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const [phone, setPhone] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
+  const [issued, setIssued] = useState<string | null>(null);
+  const [trusted, setTrusted] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const pollAtRequest = useRef<{ code?: string; error?: string }>({});
-  const displayed = pending ?? pairCode;
-  const errorMsg = err ?? (pending ? undefined : pairError);
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+  const displayed = trusted ? pairCode : (issued ?? pairCode);
+  const errorMsg = err ?? (trusted ? pairError : undefined);
 
   useEffect(() => {
-    if (!pending) return;
-    const snap = pollAtRequest.current;
-    if (pairCode && pairCode !== snap.code) {
-      setPending(null);
-      return;
-    }
-    if (pairError && pairError !== snap.error) {
-      setPending(null);
-    }
-  }, [pending, pairCode, pairError]);
+    if (trusted || !issued) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        await onRefreshRef.current();
+        if (!cancelled) {
+          setTrusted(true);
+          setIssued(null);
+        }
+      } catch {
+        if (!cancelled) timer = setTimeout(tick, 2500);
+      }
+    };
+    timer = setTimeout(tick, 2500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [issued, trusted]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr(null);
-    setPending(null);
-    pollAtRequest.current = { code: pairCode, error: pairError };
+    setIssued(null);
+    setTrusted(true);
     try {
       const r = await api<{ code: string }>(`/api/${session}/auth/request-code`, {
         method: "POST",
         json: { phone },
       });
-      setPending(r.code);
+      setIssued(r.code);
+      setTrusted(false);
     } catch (e: unknown) {
-      setPending(null);
+      setIssued(null);
+      setTrusted(true);
       setErr(e instanceof Error ? e.message : "failed");
       return;
     }
     try {
       await onRefresh();
-      setPending(null);
+      setTrusted(true);
+      setIssued(null);
     } catch {
-      // Keep the issued code until the poller reports a newer pair_code or pair_error.
+      // Keep the issued code until a post-request poll succeeds.
     }
   }
 
